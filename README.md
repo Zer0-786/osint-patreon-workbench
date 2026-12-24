@@ -89,6 +89,17 @@ Copy the backup to a private location outside Docker. The `.env` file, browser p
 
 Existing SQLite databases are not automatically migrated.
 
+## Offline simulation
+
+Run an academic simulation using five synthetic posts:
+
+```powershell
+python offline_comment_simulation.py --message "Example test message"
+python -m unittest test_offline_comment_simulation
+```
+
+The script produces mock comment records in memory and prints the results as JSON. It uses no browser, network connection or database and does not accept real post URLs. The workbench's PostgreSQL data is unchanged.
+
 ## Licence
 
 MIT. This project is not affiliated with Patreon.
