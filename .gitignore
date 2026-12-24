@@ -9,6 +9,9 @@ browser-profile/
 *.db-*
 .env
 .env.*
+!.env.example
+backups/
+*.dump
 
 # Python environments and generated files
 .venv/

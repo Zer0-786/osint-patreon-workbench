@@ -7,13 +7,18 @@ and python -m playwright install chromium. No comments are sent by this script.
 import argparse
 from contextlib import closing
 from datetime import datetime, timezone
+import os
 import re
-import sqlite3
 import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import psycopg
+from psycopg.rows import dict_row
+from dotenv import load_dotenv
+
 HOME = Path(__file__).resolve().parent / 'patreon_local'
+ENV_FILE = Path(__file__).resolve().parent / '.env'
 HOSTS = {'patreon.com', 'www.patreon.com'}
 POST_PATH = re.compile(r'^/posts/([A-Za-z0-9_-]*?)(\d+)/?$')
 
@@ -29,28 +34,42 @@ def post_identity(url):
 
 
 def now():
-    return datetime.now(timezone.utc).isoformat(timespec='seconds')
+    return datetime.now(timezone.utc)
 
 
-def connect(folder):
-    folder.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(folder / 'drafts.sqlite3')
-    db.row_factory = sqlite3.Row
-    db.execute('''CREATE TABLE IF NOT EXISTS posts (
-        post_id TEXT PRIMARY KEY, url TEXT NOT NULL,
-        title TEXT NOT NULL DEFAULT '', published TEXT NOT NULL DEFAULT '',
-        draft TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'saved',
-        updated_at TEXT NOT NULL
-    )''')
-    db.commit()
+def connect():
+    load_dotenv(ENV_FILE)
+    password = os.getenv('POSTGRES_PASSWORD')
+    if not password:
+        raise ValueError('Set POSTGRES_PASSWORD in .env before starting the application.')
+    db = psycopg.connect(
+        host=os.getenv('POSTGRES_HOST', '127.0.0.1'),
+        port=os.getenv('POSTGRES_PORT', '5432'),
+        dbname=os.getenv('POSTGRES_DB', 'patreon_workbench'),
+        user=os.getenv('POSTGRES_USER', 'patreon'),
+        password=password,
+        connect_timeout=5,
+        autocommit=True,
+        row_factory=dict_row,
+    )
+    try:
+        db.execute('''CREATE TABLE IF NOT EXISTS posts (
+            post_id TEXT PRIMARY KEY, url TEXT NOT NULL,
+            title TEXT NOT NULL DEFAULT '', published TEXT NOT NULL DEFAULT '',
+            draft TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'saved',
+            updated_at TIMESTAMPTZ NOT NULL
+        )''')
+    except Exception:
+        db.close()
+        raise
     return db
 
 
 def save_post(db, url, title='', published=''):
     post_id, canonical = post_identity(url)
-    with db:
+    with db.transaction():
         db.execute('''INSERT INTO posts(post_id, url, title, published, updated_at)
-            VALUES (?, ?, ?, ?, ?) ON CONFLICT(post_id) DO UPDATE SET
+            VALUES (%s, %s, %s, %s, %s) ON CONFLICT(post_id) DO UPDATE SET
             url=excluded.url,
             title=COALESCE(NULLIF(excluded.title, ''), posts.title),
             published=COALESCE(NULLIF(excluded.published, ''), posts.published),
@@ -60,7 +79,7 @@ def save_post(db, url, title='', published=''):
 
 
 def get_post(db, post_id):
-    row = db.execute('SELECT * FROM posts WHERE post_id=?', (post_id,)).fetchone()
+    row = db.execute('SELECT * FROM posts WHERE post_id=%s', (post_id,)).fetchone()
     if row is None:
         raise ValueError('No saved post with that ID.')
     return row
@@ -91,11 +110,11 @@ def save_draft(db, post_id, message):
     message = message.strip()
     if not message:
         raise ValueError('Draft cannot be empty.')
-    for other in db.execute('SELECT post_id, draft FROM posts WHERE post_id<>? AND draft<>?', (post_id, '')):
+    for other in db.execute('SELECT post_id, draft FROM posts WHERE post_id<>%s AND draft<>%s', (post_id, '')):
         if normalise(other['draft']) == normalise(message):
             raise ValueError(f"This draft already exists for post {other['post_id']}.")
-    with db:
-        db.execute("UPDATE posts SET draft=?, status='draft', updated_at=? WHERE post_id=?", (message, now(), post_id))
+    with db.transaction():
+        db.execute("UPDATE posts SET draft=%s, status='draft', updated_at=%s WHERE post_id=%s", (message, now(), post_id))
 
 
 def compose(db, post_id):
@@ -126,8 +145,8 @@ def mark_posted(db, post_id):
     if not row['draft']:
         raise ValueError('There is no saved draft for this post.')
     if input('Have you already submitted this comment yourself? [y/N] ').lower().strip() == 'y':
-        with db:
-            db.execute("UPDATE posts SET status='posted', updated_at=? WHERE post_id=?", (now(), post_id))
+        with db.transaction():
+            db.execute("UPDATE posts SET status='posted', updated_at=%s WHERE post_id=%s", (now(), post_id))
         print('Marked as posted in the local database only.')
 
 
@@ -177,6 +196,7 @@ def browse(db, folder):
         from playwright.sync_api import sync_playwright, Error
     except ImportError:
         raise ValueError('Install Playwright first: python -m pip install playwright') from None
+    folder.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as pw:
         context = pw.chromium.launch_persistent_context(
             str(folder / 'browser-profile'), headless=False, accept_downloads=False
@@ -211,7 +231,7 @@ def browse(db, folder):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--data-dir', type=Path, default=HOME, help='Local database and browser profile directory')
+    parser.add_argument('--data-dir', type=Path, default=HOME, help='Local browser profile directory')
     sub = parser.add_subparsers(dest='command', required=True)
     sub.add_parser('browse', help='Open browser and capture one selected post at a time')
     sub.add_parser('list', help='List locally saved posts')
@@ -224,7 +244,7 @@ def main():
     args = parser.parse_args()
     folder = args.data_dir.resolve()
     try:
-        with closing(connect(folder)) as db:
+        with closing(connect()) as db:
             if args.command == 'browse':
                 browse(db, folder)
             elif args.command == 'add':
@@ -237,7 +257,7 @@ def main():
     except (KeyboardInterrupt, EOFError):
         print('\nStopped. Previously saved drafts remain in the database.')
         return 130
-    except (ValueError, sqlite3.Error) as exc:
+    except (ValueError, psycopg.Error) as exc:
         print('Error:', exc, file=sys.stderr)
         return 1
 

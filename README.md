@@ -1,15 +1,24 @@
 # OSINT Patreon Workbench
 
-A local Python and Playwright toolkit for saving individual Patreon posts, writing comment drafts and tracking manual submissions in SQLite.
+A local Python and Playwright toolkit for saving individual Patreon posts, writing comment drafts and tracking manual submissions in PostgreSQL.
 
 ## Requirements
 
 - Python 3.10 or later
+- Docker Desktop with Docker Compose
 - Playwright and Chromium for browser capture (optional for the manual CLI)
 
 ## Installation (Windows PowerShell)
 
 ```powershell
+Copy-Item .env.example .env
+notepad .env
+```
+
+Set a unique password in `POSTGRES_PASSWORD` and save the file. Then run:
+
+```powershell
+docker compose up -d --wait
 python -m pip install -r requirements.txt
 python -m playwright install chromium
 python patreon_drafts.py browse
@@ -44,9 +53,11 @@ python patreon_drafts.py posted 123456
 
 ## Local database
 
-The application creates `patreon_local/drafts.sqlite3` automatically using Python's built-in `sqlite3` module. Each post has a unique numeric ID, which prevents duplicate post records. Re-capturing a post updates available metadata without discarding its draft or status. Identical drafts, ignoring case and whitespace, cannot be saved for multiple posts.
+Docker Compose runs PostgreSQL 16. The application connects through `psycopg` and creates the `posts` table on first use. Connection settings come from `.env`; the database port is bound to localhost.
 
-| Field | SQLite type |
+Each post has a unique numeric ID, which prevents duplicate post records. Re-capturing a post updates available metadata without discarding its draft or status. Identical drafts, ignoring case and whitespace, cannot be saved for multiple posts.
+
+| Field | PostgreSQL type |
 | --- | --- |
 | `post_id` | TEXT, primary key |
 | `url` | TEXT |
@@ -54,15 +65,29 @@ The application creates `patreon_local/drafts.sqlite3` automatically using Pytho
 | `published` | TEXT |
 | `draft` | TEXT |
 | `status` | TEXT (`saved`, `draft`, `posted`) |
-| `updated_at` | TEXT (UTC ISO 8601) |
+| `updated_at` | TIMESTAMPTZ |
 
-The separate `patreon_local/browser-profile/` directory holds the Chromium profile, including session data. Neither directory contents nor SQLite databases are intended for version control. A different data directory can be specified before the command:
+The named Docker volume `patreon_pgdata` holds the PostgreSQL data independently of the container. Restarting the application or running `docker compose down` followed by `docker compose up -d --wait` retains the records. Running `docker compose down -v` deletes the volume and its data.
+
+The separate `patreon_local/browser-profile/` directory holds the Chromium profile, including session data. A different browser profile directory can be specified before the command:
 
 ```powershell
 python patreon_drafts.py --data-dir "C:\Private\PatreonWorkbench" list
 ```
 
-For backup, close the application and copy `drafts.sqlite3` to a private location. Do not share or commit the browser profile, which may contain authentication cookies. If a custom data directory is inside a repository, keep the entire directory out of version control.
+### Backup
+
+With the database running, create a PostgreSQL backup:
+
+```powershell
+New-Item -ItemType Directory -Force backups
+docker compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc -f /tmp/patreon.dump'
+docker compose cp db:/tmp/patreon.dump ./backups/patreon.dump
+```
+
+Copy the backup to a private location outside Docker. The `.env` file, browser profile and backups are excluded from Git. If a custom browser profile directory is inside a repository, keep the entire directory out of version control.
+
+Existing SQLite databases are not automatically migrated.
 
 ## Licence
 
