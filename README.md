@@ -100,6 +100,35 @@ python -m unittest test_offline_comment_simulation
 
 The script produces mock comment records in memory and prints the results as JSON. It uses no browser, network connection or database and does not accept real post URLs. The workbench's PostgreSQL data is unchanged.
 
+## Online browser script
+
+`online_comment_simulation.py` operates a real Chromium browser and submits the supplied message through matching comment forms. It is not an API client or a part of `patreon_drafts.py`; use it only on pages and accounts you are authorized to test. Review the page before each run, because it can submit real comments and cannot update the workbench database or Patreon post status.
+
+Install Playwright and Chromium if they are not already available:
+
+```powershell
+python -m pip install -r requirements.txt
+python -m playwright install chromium
+```
+
+Run it with the target page and message:
+
+```powershell
+python online_comment_simulation.py --url "https://example.com/your-test-page" --message "Test comment"
+```
+
+Useful options:
+
+```text
+--input-selector CSS  Use a specific comment input selector.
+--submit-selector CSS  Use a specific submit button selector.
+--max N               Submit at most N comments (0 means all matches).
+--wait SECONDS        Wait between submissions.
+--headless            Run Chromium without a visible browser window.
+```
+
+The default input selector covers textareas, text inputs and contenteditable elements. If the page layout is unfamiliar, provide exact selectors and start with `--max 1`. The script prints a JSON summary containing the URL, input count, submitted count, skipped count and any top-level error.
+
 ## Licence
 
 MIT. This project is not affiliated with Patreon.

@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Fill and submit comment inputs on a page using a fixed message."""
+"""Fill and submit comment inputs on a page using a fixed message.
+
+This script performs real browser form submissions. Use it only on pages and
+accounts you are authorized to test.
+"""
 
 import argparse
 import json
@@ -10,7 +14,7 @@ MESSAGE = "Your comment body here"
 # -------------------------------------------------------
 
 
-def parse_args() -> argparse.Namespace:
+def parse_args(argv=None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", help="Page URL containing comment inputs")
     parser.add_argument("--message", help="Comment body to submit")
@@ -36,7 +40,7 @@ def parse_args() -> argparse.Namespace:
                         help="Seconds to wait between submit and next input")
     parser.add_argument("--headless", action="store_true",
                         help="Run browser headless")
-    return parser.parse_args()
+    return parser.parse_args(argv)
 
 
 def find_submit(field):
@@ -66,50 +70,61 @@ def find_submit(field):
 
 
 def run(args: argparse.Namespace) -> dict:
-    from playwright.sync_api import sync_playwright
-
+    url = (args.url or URL).strip()
     message = (args.message or MESSAGE).strip()
+    if not url:
+        raise ValueError("URL cannot be blank.")
     if not message:
         raise ValueError("Message cannot be blank.")
+    if args.max < 0:
+        raise ValueError("Max must be zero or greater.")
+    if args.wait < 0:
+        raise ValueError("Wait must be zero or greater.")
+
+    from playwright.sync_api import sync_playwright
 
     submitted = 0
     skipped = 0
 
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=args.headless)
-        page = browser.new_page()
-        page.goto(args.url or URL, wait_until="load")
-        page.wait_for_timeout(1500)
+        try:
+            page = browser.new_page()
+            page.goto(url, wait_until="load")
+            page.wait_for_timeout(1500)
 
-        inputs = page.query_selector_all(args.input_selector)
-        total = len(inputs)
-        limit = args.max if args.max > 0 else total
+            inputs = page.query_selector_all(args.input_selector)
+            total = len(inputs)
+            limit = args.max if args.max > 0 else total
 
-        for field in inputs[:limit]:
-            if field.is_disabled():
-                skipped += 1
-                continue
+            for field in inputs[:limit]:
+                if field.is_disabled() or not field.is_visible():
+                    skipped += 1
+                    continue
 
-            field.click()
-            field.fill(message) if field.evaluate(
-                "(el) => el.tagName.toLowerCase() !== 'div' && "
-                "el.tagName.toLowerCase() !== 'span'"
-            ) else field.type(message)
+                field.click()
+                if field.evaluate(
+                    "(el) => el.tagName.toLowerCase() === 'div' || "
+                    "el.tagName.toLowerCase() === 'span'"
+                ):
+                    field.type(message)
+                else:
+                    field.fill(message)
 
-            submit = (page.query_selector(args.submit_selector)
-                      if args.submit_selector else find_submit(field))
-            if submit is None:
-                skipped += 1
-                continue
+                submit = (page.query_selector(args.submit_selector)
+                          if args.submit_selector else find_submit(field))
+                if submit is None or submit.is_disabled() or not submit.is_visible():
+                    skipped += 1
+                    continue
 
-            submit.click()
-            submitted += 1
-            page.wait_for_timeout(int(args.wait * 1000))
-
-        browser.close()
+                submit.click()
+                submitted += 1
+                page.wait_for_timeout(int(args.wait * 1000))
+        finally:
+            browser.close()
 
     return {
-        "url": args.url or URL,
+        "url": url,
         "message": message,
         "inputs_found": total,
         "submitted": submitted,
