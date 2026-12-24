@@ -117,17 +117,38 @@ Run it with the target page and message:
 python online_comment_simulation.py --url "https://example.com/your-test-page" --message "Test comment"
 ```
 
+Preserve paragraph breaks with a UTF-8 text file:
+
+```powershell
+python online_comment_simulation.py --url "https://example.com/your-test-page" --message-file ".\comment.txt"
+```
+
+PowerShell can also pass multiline text directly:
+
+```powershell
+$message = @"
+First paragraph.
+
+Second paragraph.
+"@
+python online_comment_simulation.py --url "https://example.com/your-test-page" --message $message
+```
+
 Useful options:
 
 ```text
+--message TEXT       Use a message supplied directly.
+--message-file FILE  Read the complete UTF-8 message from a text file.
 --input-selector CSS  Use a specific comment input selector.
 --submit-selector CSS  Use a specific submit button selector.
 --max N               Submit at most N comments (0 means all matches).
---wait SECONDS        Wait between submissions.
+--wait SECONDS        Wait at least SECONDS between submissions (default: 10).
 --headless            Run Chromium without a visible browser window.
 ```
 
 The default input selector covers textareas, text inputs and contenteditable elements. If the page layout is unfamiliar, provide exact selectors and start with `--max 1`. The script prints a JSON summary containing the URL, input count, submitted count, skipped count and any top-level error.
+
+The default interval is 10 seconds and `--wait` cannot be set below 10 seconds. This reduces submission rate but does not guarantee that the target site will not rate-limit or block the account.
 
 ## Licence
 

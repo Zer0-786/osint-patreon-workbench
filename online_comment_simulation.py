@@ -7,17 +7,25 @@ accounts you are authorized to test.
 
 import argparse
 import json
+from pathlib import Path
 
 # --- Fallback config (used when CLI args are omitted) ---
-URL = "https://example.com/post"
-MESSAGE = "Your comment body here"
+URL = ""
+MESSAGE = ""
+SUBMISSION_INTERVAL_SECONDS = 10.0
 # -------------------------------------------------------
 
 
 def parse_args(argv=None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", help="Page URL containing comment inputs")
-    parser.add_argument("--message", help="Comment body to submit")
+    message_group = parser.add_mutually_exclusive_group()
+    message_group.add_argument("--message", help="Comment body to submit")
+    message_group.add_argument(
+        "--message-file",
+        type=Path,
+        help="Read the comment body from a UTF-8 text file",
+    )
     parser.add_argument(
         "--input-selector",
         default=(
@@ -36,8 +44,12 @@ def parse_args(argv=None) -> argparse.Namespace:
     )
     parser.add_argument("--max", type=int, default=0,
                         help="Max number of comments to post (0 = all)")
-    parser.add_argument("--wait", type=float, default=1.0,
-                        help="Seconds to wait between submit and next input")
+    parser.add_argument(
+        "--wait",
+        type=float,
+        default=SUBMISSION_INTERVAL_SECONDS,
+        help="Minimum seconds to wait between submissions (default: 10)",
+    )
     parser.add_argument("--headless", action="store_true",
                         help="Run browser headless")
     return parser.parse_args(argv)
@@ -69,17 +81,30 @@ def find_submit(field):
     return handle.as_element() if handle else None
 
 
+def fill_comment(field, message: str) -> None:
+    """Fill a comment field while retaining embedded paragraph breaks."""
+    field.fill(message)
+
+
+def resolve_message(args: argparse.Namespace) -> str:
+    if getattr(args, "message_file", None) is not None:
+        return args.message_file.read_text(encoding="utf-8")
+    if args.message is not None:
+        return args.message
+    return MESSAGE
+
+
 def run(args: argparse.Namespace) -> dict:
     url = (args.url or URL).strip()
-    message = (args.message or MESSAGE).strip()
+    message = resolve_message(args)
     if not url:
         raise ValueError("URL cannot be blank.")
-    if not message:
+    if not message.strip():
         raise ValueError("Message cannot be blank.")
     if args.max < 0:
         raise ValueError("Max must be zero or greater.")
-    if args.wait < 0:
-        raise ValueError("Wait must be zero or greater.")
+    if args.wait < SUBMISSION_INTERVAL_SECONDS:
+        raise ValueError("Wait must be at least 10 seconds.")
 
     from playwright.sync_api import sync_playwright
 
@@ -103,13 +128,7 @@ def run(args: argparse.Namespace) -> dict:
                     continue
 
                 field.click()
-                if field.evaluate(
-                    "(el) => el.tagName.toLowerCase() === 'div' || "
-                    "el.tagName.toLowerCase() === 'span'"
-                ):
-                    field.type(message)
-                else:
-                    field.fill(message)
+                fill_comment(field, message)
 
                 submit = (page.query_selector(args.submit_selector)
                           if args.submit_selector else find_submit(field))
